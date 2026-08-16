@@ -1,10 +1,7 @@
 import { useCallback } from "react";
-import { saveProjectFilesWithHistory } from "../utils/studioFileHistory";
-import { readTagSnippetByTarget, type PatchOperation } from "../utils/sourcePatcher";
 import {
-  applyPatchByTarget,
   buildPatchTarget,
-  readFileContent,
+  persistElementAttribute,
   type RecordEditInput,
 } from "./timelineEditingHelpers";
 import type {
@@ -63,37 +60,21 @@ async function setAudioGroupAttribute({
   const patchTarget = buildPatchTarget({ domId: groupId });
   if (!patchTarget) return [];
 
-  const previousValue =
-    previewIframe?.contentDocument?.getElementById(groupId)?.getAttribute(attr) ?? null;
-  patchLiveGroupAttribute(previewIframe, groupId, attr, value);
-
-  const before = await readFileContent(projectId, targetPath);
-  if (readTagSnippetByTarget(before, patchTarget) === undefined) {
-    throw new Error(`Unable to patch audio group ${groupId} in ${targetPath}`);
-  }
-  const operation: PatchOperation = { type: "attribute", property: attr, value };
-  const patched = applyPatchByTarget(before, patchTarget, operation);
-
-  pendingTimelineEditPathRef.current.add(targetPath);
-  domEditSaveTimestampRef.current = Date.now();
-  try {
-    const changedPaths = await saveProjectFilesWithHistory({
-      projectId,
-      label,
-      kind: "timeline",
-      files: { [targetPath]: patched },
-      readFile: async (path) => (path === targetPath ? before : readFileContent(projectId, path)),
-      writeFile: writeProjectFile,
-      recordEdit,
-    });
-    domEditSaveTimestampRef.current = Date.now();
-    return changedPaths;
-  } catch (error) {
-    // The optimistic live write already ran; unwind it on a save failure so
-    // the preview doesn't show a value that never reached disk.
-    patchLiveGroupAttribute(previewIframe, groupId, attr, previousValue);
-    throw error;
-  }
+  return persistElementAttribute({
+    projectId,
+    targetPath,
+    patchTarget,
+    attr,
+    value,
+    label,
+    writeProjectFile,
+    recordEdit,
+    domEditSaveTimestampRef,
+    pendingTimelineEditPathRef,
+    patchLive: (v) => patchLiveGroupAttribute(previewIframe, groupId, attr, v),
+    readLive: () =>
+      previewIframe?.contentDocument?.getElementById(groupId)?.getAttribute(attr) ?? null,
+  });
 }
 
 /**
